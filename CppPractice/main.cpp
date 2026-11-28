@@ -1,35 +1,42 @@
-#include "http_client.hpp"
 #include <exception>
 #include <iostream>
 #include <string>
 using std::string;
 using std::cout;
 
-static int trCount = 0;
-static int tdCount = 0;
+int trCount = 0;
+int tdCount = 0;
+string** table = nullptr;  // 全局变量
 
-static string extractTableRows(const string& html);
+string getPageSource(const string& url);
+string extractTableContent (const string& html);
+int getTrCount(const string& tableContent);
+void printTable(); 
+void freeTable() ;
+
 void createTable(string html);
 
 int main() {
     const string url = "https://docs.google.com/document/d/e/2PACX-1vSvM5gDlNvt7npYHhp_XfsJvuntUhq184By5xO_pA4b_gCWeXb6dM6ZxwN8rE6S4ghUsCj2VKR21oEP/pub";
 
     try {
-        HttpClient http;
-        string html = http.get(url);
-        string rows = extractTableRows(html);
+        string html = getPageSource(url);
+        string tableContent = extractTableContent (html);
+        
+        if (tableContent.empty()) {
+            cout << "没有找到表格行\n";
+        } else {
+        //    cout << tableContent << '\n';
+        }
+        trCount = getTrCount(tableContent);
+        tdCount = 3; // 假设每行有三列，分别是 x、字符、y。
 
         cout << "表格行数：" << trCount << '\n';
         cout << "表格列数：" << tdCount << '\n';
 
-        createTable(rows);
-        
-        if (rows.empty()) {
-            cout << "没有找到表格行\n";
-        } else {
-            cout << rows << '\n';
-        }
-
+        createTable(tableContent);
+        printTable(); 
+        freeTable();
 
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
@@ -39,8 +46,73 @@ int main() {
     return 0;
 }
 
+string getPageSource(const string& url) {
+    // 用单引号包住 URL，并转义 URL 自带的单引号。
+    std::string command = "curl --fail --silent --show-error --globoff -- '";
+    for (char ch : url) {
+        if (ch == '\'') {
+            command += "'\\''";
+        } else {
+            command += ch;
+        }
+    }
+    command += '\'';
+
+    std::unique_ptr<std::FILE, decltype(&::pclose)> pipe(
+        ::popen(command.c_str(), "r"), &::pclose);
+    if (!pipe) {
+        throw std::runtime_error("无法启动 curl");
+    }
+
+    std::string body;
+    char buffer[4096];
+    while (const auto bytes = std::fread(buffer, 1, sizeof(buffer), pipe.get())) {
+        body.append(buffer, bytes);
+    }
+
+    const bool readFailed = std::ferror(pipe.get()) != 0;
+    const int status = ::pclose(pipe.release());
+    if (readFailed || status != 0) {
+        throw std::runtime_error("获取网页失败");
+    }
+
+    return body;
+}
+
+string extractTableContent (const string& html) {
+
+    string openingTag = "<tr ";
+    auto first = html.find(openingTag);
+
+    string closingTag = "</tr>";
+    auto last = html.rfind(closingTag);
+
+    if (first == string::npos || last == string::npos || last < first) {
+        trCount = 0;
+        tdCount = 0;
+        return {};
+    }
+
+    string tableContent = html.substr(first, last - first + closingTag.size());
+
+    return tableContent;
+}
+
+int getTrCount(const string& tableContent) {
+    int count = 0;
+
+    const string trTag = "<tr ";
+    auto pos = tableContent.find(trTag);
+    while (pos != string::npos) {
+        ++count;
+        pos = tableContent.find(trTag, pos + trTag.size());
+    }
+    return count;
+}
+
 // 使用你已有的全局变量 trCount 和 tdCount。
 void createTable(string html) {
+
     if (trCount <= 1) {
         return;
     }
@@ -59,14 +131,8 @@ void createTable(string html) {
 
     const int dataRows = trCount - 1;
     auto rowStart = headerEnd + trEndTag.size();
-    string** table = new string*[dataRows]{};
 
-    const auto freeTable = [table, dataRows] {
-        for (int i = 0; i < dataRows; ++i) {
-            delete[] table[i];
-        }
-        delete[] table;
-    };
+    table = new string*[dataRows]{};
 
     try {
         for (int i = 0; i < dataRows; ++i) {
@@ -100,87 +166,57 @@ void createTable(string html) {
             rowStart = rowEnd + trEndTag.size();
         }
 
-        // 根据最大坐标确定网格尺寸。
-        int maxX = 0;
-        int maxY = 0;
-
-        for (int i = 0; i < dataRows; ++i) {
-            const int x = std::stoi(table[i][0]);
-            const int y = std::stoi(table[i][2]);
-            if (x < 0 || y < 0) {
-                throw std::runtime_error("坐标必须是非负整数");
-            }
-
-            maxX = std::max(maxX, x);
-            maxY = std::max(maxY, y);
-        }
-
-        const auto width = static_cast<std::size_t>(maxX) + 1;
-        const auto height = static_cast<std::size_t>(maxY) + 1;
-        std::vector<std::vector<string>> grid(height, std::vector<string>(width, " "));
-
-        for (int i = 0; i < dataRows; ++i) {
-            const int x = std::stoi(table[i][0]);
-            const int y = std::stoi(table[i][2]);
-            grid[y][x] = table[i][1];
-        }
-
-        // 从上往下打印，每行从左往右。
-        for (int y = maxY; y >= 0; --y) {
-            for (const string& character : grid[y]) {
-                std::cout << character;
-            }
-            std::cout << '\n';
-        }
     } catch (...) {
         freeTable();
         throw;
     }
 
-    freeTable();
 }
 
-static string extractTableRows(const string& html) {
-    auto first = html.find("<tr");
+void printTable() {
+ // 根据最大坐标确定网格尺寸。
+    int maxX = 0;
+    int maxY = 0;
 
-    // 跳过 <track> 等同样以 <tr 开头的标签。
-    while (first != string::npos) {
-        const auto next = first + 3;
-        if (next < html.size() &&
-            (html[next] == '>' ||
-             std::isspace(static_cast<unsigned char>(html[next])))) {
-            break;
+    for (int i = 0; i < trCount-1; ++i) {
+        const int x = std::stoi(table[i][0]);
+        const int y = std::stoi(table[i][2]);
+        if (x < 0 || y < 0) {
+            throw std::runtime_error("坐标必须是非负整数");
         }
-        first = html.find("<tr", next);
+
+        maxX = std::max(maxX, x);
+        maxY = std::max(maxY, y);
     }
 
-    const string closingTag = "</tr>";
-    const auto last = html.rfind(closingTag);
+    const auto width = static_cast<std::size_t>(maxX) + 1;
+    const auto height = static_cast<std::size_t>(maxY) + 1;
+    std::vector<std::vector<string>> grid(height, std::vector<string>(width, " "));
 
-    if (first == string::npos || last == string::npos || last < first) {
-        trCount = 0;
-        tdCount = 0;
-        return {};
+    for (int i = 0; i < trCount-1; ++i) {
+        const int x = std::stoi(table[i][0]);
+        const int y = std::stoi(table[i][2]);
+        grid[y][x] = table[i][1];
     }
 
-    string rows = html.substr(first, last - first + closingTag.size());
+    // 从上往下打印，每行从左往右。
+    for (int y = maxY; y >= 0; --y) {
+        for (const string& character : grid[y]) {
+            std::cout << character;
+        }
+        std::cout << '\n';
+    }
+}
 
-    int count = 0;
-    for (auto pos = rows.find(closingTag); pos != string::npos;
-         pos = rows.find(closingTag, pos + closingTag.size())) {
-        ++count;
+void freeTable() {
+    if (table == nullptr) {
+        return;
     }
 
-    const string firstRow = rows.substr(0, rows.find(closingTag));
-    const string tdClosingTag = "</td>";
-
-    int cells = 0;
-    for (auto pos = firstRow.find(tdClosingTag); pos != string::npos;
-         pos = firstRow.find(tdClosingTag, pos + tdClosingTag.size())) {
-        ++cells;
+    for (int i = 0; i < trCount-1; ++i) {
+        delete[] table[i];
     }
 
-    trCount = count;
-    tdCount = cells;
-    return rows;
+    delete[] table;
+    table = nullptr;
 }

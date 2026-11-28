@@ -7,6 +7,7 @@
             "command": "clang++",
             "args": [
                 "-std=c++17",
+                "-g",
                 "-iwithsysroot",
                 "/usr/include/libxml2",
                 "${workspaceFolder}/CppPractice/main.cpp",
