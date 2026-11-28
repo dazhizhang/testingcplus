@@ -6,7 +6,10 @@ using std::cout;
 
 int trCount = 0;
 int tdCount = 0;
-string** table = nullptr;  // 全局变量
+string** table = nullptr;  
+
+string** tablePrint = nullptr; 
+
 
 string getPageSource(const string& url);
 string extractTableContent (const string& html);
@@ -193,6 +196,23 @@ void printTable() {
     const auto height = static_cast<std::size_t>(maxY) + 1;
     std::vector<std::vector<string>> grid(height, std::vector<string>(width, " "));
 
+    tablePrint = new string*[height]{};
+    for (std::size_t i = 0; i < width; ++i) {
+        tablePrint[i] = new string[width]{};
+    }   
+    for (int i = 0; i < height; ++i) {
+        for (int j = 0; j < width; ++j) {
+            if (tablePrint[i][j].empty()) {
+                tablePrint[i][j] = " ";
+            }
+        }
+    }
+    for (int i = 0; i < trCount-1; ++i) {
+        const int x = std::stoi(table[i][0]);
+        const int y = std::stoi(table[i][2]);
+        tablePrint[y][x] = table[i][1];
+    }  
+
     for (int i = 0; i < trCount-1; ++i) {
         const int x = std::stoi(table[i][0]);
         const int y = std::stoi(table[i][2]);
@@ -200,9 +220,17 @@ void printTable() {
     }
 
     // 从上往下打印，每行从左往右。
+    /*
     for (int y = maxY; y >= 0; --y) {
         for (const string& character : grid[y]) {
             std::cout << character;
+        }
+        std::cout << '\n';
+    }
+    */
+    for (int y = maxY; y >= 0; --y) {
+        for (int x = 0; x <= maxX; ++x) {
+            std::cout << tablePrint[y][x];
         }
         std::cout << '\n';
     }
